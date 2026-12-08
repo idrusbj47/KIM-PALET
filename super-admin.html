@@ -1545,10 +1545,19 @@ function docKeyFor(date, noPol, custCode){
 async function loadDocMap(){
   if (!sbClient) return;
   try{
-    const { data, error } = await sbClient.storage.from(SB_BUCKET).list('', { limit: 2000, sortBy: { column: 'name', order: 'asc' } });
-    if (error) throw error;
+    // Ambil SEMUA file halaman demi halaman (paginasi) supaya tidak terpotong batas limit
+    const PAGE = 1000;
+    let all = [];
+    for (let offset = 0; ; offset += PAGE){
+      const { data: pg, error: pgErr } = await sbClient.storage.from(SB_BUCKET)
+        .list('', { limit: PAGE, offset, sortBy: { column: 'name', order: 'asc' } });
+      if (pgErr) throw pgErr;
+      if (!pg || !pg.length) break;
+      all = all.concat(pg);
+      if (pg.length < PAGE) break;
+    }
     const map = {};
-    (data || []).forEach(f => {
+    all.forEach(f => {
       const parts = f.name.split('_');
       if (parts.length < 2) return;
       let key;
