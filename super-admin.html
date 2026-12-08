@@ -972,6 +972,12 @@ footer.credit{text-align:center;padding:2rem 1rem 0;font-size:11px;color:var(--i
 
     <!-- Grup 4: pindah halaman -->
     <div class="hdr-group">
+      <button type="button" class="icon-btn" id="btn-backup-docs" style="display:none" onclick="backupDocsZip()" title="Unduh semua foto dokumentasi sebagai file ZIP (cadangan)">
+        <span class="lbl">Backup Foto (ZIP)</span>
+      </button>
+      <button type="button" class="icon-btn" id="btn-migrate-docs" style="display:none" onclick="migrateDocsToFolders()" title="Pindahkan foto lama ke folder per customer (sekali jalan)">
+        <span class="lbl">Rapikan Foto</span>
+      </button>
       <a class="icon-btn" id="btn-stock-kim" href="stock-kim.html" style="display:none" title="Cek stock gudang pallet KIM (khusus Staff KIM)" onclick="try{localStorage.setItem('stock-kim-btn-last-seen', new Date().toDateString())}catch(e){}">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V9l7-5 7 5v12"/><path d="M9 21v-6h6v6"/><path d="M9 13h.01M15 13h.01M9 9h.01M15 9h.01"/></svg>
         <span class="lbl">Gudang KIM</span>
@@ -1542,36 +1548,184 @@ function docKeyFor(date, noPol, custCode){
   return `${codeStr}-${dateStr}_${polStr}`;
 }
 
+/* ---- Struktur penyimpanan: <KODE_CUSTOMER>/<nama_file>.jpg  (mis. 981/981-2026-12-08_B9285KXT_1765...jpg)
+   File lama yang masih di root bucket tetap terbaca; pindahkan lewat tombol "Rapikan Foto" (muncul otomatis). ---- */
+const DOC_PAGE = 1000;
+let docLegacyNames = [];   // file yang masih di root bucket (belum masuk folder customer)
+function docBase(name){ return String(name||'').split('/').pop(); }
+function docFolderOfKey(key){
+  key = String(key||'');
+  return key.startsWith('OPNAME-') ? (key.split('-')[1] || '') : (key.split('-')[0] || '');
+}
+function docPathFor(key, fileName){
+  const f = docFolderOfKey(key);
+  return f ? `${f}/${fileName}` : fileName;
+}
+function docKeyFromName(name){
+  const base = docBase(name);
+  const parts = base.split('_');
+  if (parts.length < 2) return null;
+  if (base.startsWith('OPNAME-')) return parts[0];                              // OPNAME-KODE-TANGGAL_timestamp.jpg
+  if (parts.length >= 3 && parts[1] === 'OPNAME') return 'OPNAME-' + parts[0];  // nama lama: KODE-TANGGAL_OPNAME_timestamp.jpg
+  return parts[0] + '_' + parts[1];
+}
+async function docListAll(prefix){
+  const out = [];
+  for (let offset = 0; ; offset += DOC_PAGE){
+    const { data, error } = await sbClient.storage.from(SB_BUCKET)
+      .list(prefix, { limit: DOC_PAGE, offset, sortBy: { column: 'name', order: 'asc' } });
+    if (error) throw error;
+    if (!data || !data.length) break;
+    out.push(...data);
+    if (data.length < DOC_PAGE) break;
+  }
+  return out;
+}
 async function loadDocMap(){
   if (!sbClient) return;
   try{
-    // Ambil SEMUA file halaman demi halaman (paginasi) supaya tidak terpotong batas limit
-    const PAGE = 1000;
-    let all = [];
-    for (let offset = 0; ; offset += PAGE){
-      const { data: pg, error: pgErr } = await sbClient.storage.from(SB_BUCKET)
-        .list('', { limit: PAGE, offset, sortBy: { column: 'name', order: 'asc' } });
-      if (pgErr) throw pgErr;
-      if (!pg || !pg.length) break;
-      all = all.concat(pg);
-      if (pg.length < PAGE) break;
-    }
+    const root = await docListAll('');
+    const folders = root.filter(f => !f.id && f.name && f.name !== '.emptyFolderPlaceholder').map(f => f.name);
+    const legacy  = root.filter(f => f.id && f.name !== '.emptyFolderPlaceholder');
+    // isi tiap folder customer dimuat paralel (jumlah customer kecil, jadi cepat)
+    const inFolders = await Promise.all(folders.map(async fo => {
+      const items = await docListAll(fo);
+      return items.filter(f => f.id && f.name !== '.emptyFolderPlaceholder').map(f => ({ name: fo + '/' + f.name }));
+    }));
+    const all = legacy.map(f => ({ name: f.name })).concat(...inFolders);
+    docLegacyNames = legacy.map(f => f.name);
     const map = {};
     all.forEach(f => {
-      const parts = f.name.split('_');
-      if (parts.length < 2) return;
-      let key;
-      if (f.name.startsWith('OPNAME-')) key = parts[0];                           // nama baru: OPNAME-KODE-TANGGAL_timestamp.jpg
-      else if (parts.length >= 3 && parts[1] === 'OPNAME') key = 'OPNAME-' + parts[0]; // nama lama: KODE-TANGGAL_OPNAME_timestamp.jpg
-      else key = parts[0] + '_' + parts[1];
+      const key = docKeyFromName(f.name);
+      if (!key) return;
       const { data: pub } = sbClient.storage.from(SB_BUCKET).getPublicUrl(f.name);
       if (!pub || !pub.publicUrl) return;
       if (!map[key]) map[key] = [];
       map[key].push({ url: pub.publicUrl, name: f.name });
     });
     docMap = map;
+    updateMigrateBtn();
   } catch(e){
     console.warn('Gagal memuat daftar dokumentasi SJ:', e.message || e);
+  }
+}
+function updateMigrateBtn(){
+  const b = document.getElementById('btn-migrate-docs');
+  if (!b) return;
+  const show = docLegacyNames.length > 0 && typeof authRole !== 'undefined' && authRole === 'admin';
+  b.style.display = show ? '' : 'none';
+  const l = b.querySelector('.lbl'); if (l) l.textContent = `Rapikan Foto (${docLegacyNames.length})`;
+  const bb = document.getElementById('btn-backup-docs');
+  if (bb) bb.style.display = (typeof authRole !== 'undefined' && authRole === 'admin') ? '' : 'none';
+}
+/* ---- BACKUP: unduh semua foto bucket sebagai ZIP (dipecah per ~120 MB supaya browser tidak kehabisan memori) ---- */
+async function docListEveryFile(){
+  const root = await docListAll('');
+  const ok = f => f.id && f.name !== '.emptyFolderPlaceholder';
+  const folders = root.filter(f => !f.id && f.name && f.name !== '.emptyFolderPlaceholder').map(f => f.name);
+  const files = root.filter(ok).map(f => f.name);
+  const nested = await Promise.all(folders.map(async fo => (await docListAll(fo)).filter(ok).map(f => fo + '/' + f.name)));
+  return files.concat(...nested);
+}
+function loadJSZip(){
+  return new Promise((res, rej) => {
+    if (window.JSZip) return res(window.JSZip);
+    const sc = document.createElement('script');
+    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+    sc.onload = () => res(window.JSZip);
+    sc.onerror = () => rej(new Error('Gagal memuat library ZIP (cek koneksi internet).'));
+    document.head.appendChild(sc);
+  });
+}
+async function backupDocsZip(){
+  if (!sbClient) return;
+  const b = document.getElementById('btn-backup-docs'), lbl = b && b.querySelector('.lbl');
+  const oldTxt = lbl ? lbl.textContent : '';
+  const setL = t => { if (lbl) lbl.textContent = t; };
+  try{
+    setL('Menyiapkan…');
+    const JSZip = await loadJSZip();
+    const names = await docListEveryFile();
+    if (!names.length){ alert('Tidak ada foto di bucket.'); setL(oldTxt); return; }
+    if (!confirm(`Backup ${names.length} foto ke file ZIP?\nFile dipecah per ~120 MB dan terunduh satu per satu. Kalau browser menanyakan izin unduh banyak file, pilih Izinkan. Jangan tutup halaman sampai selesai.`)){ setL(oldTxt); return; }
+    const PART_BYTES = 120 * 1024 * 1024, today = new Date().toISOString().slice(0, 10);
+    let zip = new JSZip(), bytes = 0, part = 0, done = 0; const failed = [];
+    const flush = async (last) => {
+      if (last && failed.length) zip.file('GAGAL-DIUNDUH.txt', failed.join('\n'));
+      if (!bytes && !(last && failed.length)) return;
+      part++;
+      const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `backup-foto-sj_${today}_bagian-${String(part).padStart(2, '0')}.zip`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      zip = new JSZip(); bytes = 0;
+      await sleep(600);
+    };
+    for (let i = 0; i < names.length; i += 5){
+      const batch = names.slice(i, i + 5);
+      const res = await Promise.all(batch.map(async n => {
+        try{ const { data, error } = await sbClient.storage.from(SB_BUCKET).download(n); if (error || !data) throw (error || new Error('kosong')); return { n, data }; }
+        catch(e){ return { n, err: (e && e.message) || String(e) }; }
+      }));
+      for (const r of res){
+        done++;
+        if (r.err){ failed.push(r.n + ' — ' + r.err); continue; }
+        zip.file(r.n, r.data); bytes += r.data.size;
+        if (bytes >= PART_BYTES) await flush(false);
+      }
+      setL(`Backup ${done}/${names.length}…`);
+    }
+    await flush(true);
+    if (failed.length){
+      alert(`Backup selesai, tapi ${failed.length} foto gagal diunduh (daftarnya ada di file GAGAL-DIUNDUH.txt di ZIP terakhir). Ulangi backup sebelum merapikan foto.`);
+    } else {
+      try{ sessionStorage.setItem('docs-backup-done', new Date().toISOString()); }catch(e){}
+      showSuccess('Backup Selesai', `${names.length} foto tersimpan di ${part} file ZIP`);
+    }
+  }catch(err){
+    alert('Backup gagal: ' + (err.message || err));
+  }
+  setL(oldTxt || 'Backup Foto (ZIP)');
+}
+
+/* Pindahkan foto lama di root bucket ke folder per customer.
+   Klik pertama = UJI 5 foto saja (lalu diverifikasi). Klik berikutnya = sisanya. Aman diulang. */
+async function migrateDocsToFolders(){
+  if (!sbClient || !docLegacyNames.length) return;
+  if (!(await inpNeedSession())) return;
+  let backed = false, tested = false;
+  try{ backed = !!sessionStorage.getItem('docs-backup-done'); tested = !!sessionStorage.getItem('docs-migrate-tested'); }catch(e){}
+  if (!backed && !confirm('Kamu belum menjalankan Backup Foto (ZIP) di sesi ini.\nDisarankan backup dulu. Lanjut tanpa backup?')) return;
+  const total = docLegacyNames.length, limit = tested ? total : Math.min(5, total);
+  const msg = tested
+    ? `Pindahkan semua sisa ${total} foto lama ke folder per customer?\nNama file tidak berubah. Proses bisa beberapa menit, jangan tutup halaman.`
+    : `UJI DULU: pindahkan ${limit} foto pertama saja (dari total ${total}), lalu dicek otomatis.\nKalau berhasil, klik tombol ini lagi untuk memindah sisanya.`;
+  if (!confirm(msg)) return;
+  const b = document.getElementById('btn-migrate-docs'), lbl = b && b.querySelector('.lbl');
+  const list = docLegacyNames.slice(0, limit), moved = [];
+  let ok = 0, fail = 0, firstErr = '';
+  for (let i = 0; i < list.length; i++){
+    const name = list[i], key = docKeyFromName(name);
+    if (lbl) lbl.textContent = `Memindah ${i + 1}/${list.length}…`;
+    if (!key || !docFolderOfKey(key)) { fail++; continue; }
+    const dest = docPathFor(key, name);
+    const { error } = await sbClient.storage.from(SB_BUCKET).move(name, dest);
+    if (error) { fail++; if (!firstErr) firstErr = error.message || String(error); } else { ok++; moved.push(dest); }
+  }
+  await loadDocMap();
+  try{ renderDetail(); }catch(e){}
+  // verifikasi: semua file yang baru dipindah harus muncul di daftar dengan path barunya
+  const present = new Set(); Object.values(docMap).forEach(arr => arr.forEach(d => present.add(d.name)));
+  const missing = moved.filter(m => !present.has(m)).length;
+  if (fail || missing){
+    alert(`${ok} foto dipindah, ${fail} gagal, ${missing} tidak ditemukan saat verifikasi.\nError pertama: ${firstErr || '-'}\nKalau soal izin, jalankan SQL policy UPDATE di Supabase lalu coba lagi.`);
+  } else if (!tested){
+    try{ sessionStorage.setItem('docs-migrate-tested', '1'); }catch(e){}
+    alert(`Uji berhasil: ${ok} foto sudah ada di folder customer dan terbaca di halaman.\nCek sekilas di Supabase Storage, lalu klik tombol Rapikan Foto lagi untuk memindah sisanya (${docLegacyNames.length} foto).`);
+  } else {
+    showSuccess('Foto Dirapikan', `${ok} foto dipindah ke folder customer`);
   }
 }
 
@@ -1760,7 +1914,7 @@ async function handleDocUploadChange(e){
   const filename = `${pendingDocKey}_${Date.now()}.jpg`;
   try{
     const compressed = await compressImage(sourceForUpload);
-    const { error } = await sbClient.storage.from(SB_BUCKET).upload(filename, compressed, { contentType: 'image/jpeg' });
+    const { error } = await sbClient.storage.from(SB_BUCKET).upload(docPathFor(pendingDocKey, filename), compressed, { contentType: 'image/jpeg' });
     if (error) throw error;
     await loadDocMap();
     renderDetail();
@@ -4416,7 +4570,7 @@ function inpRenderExisting(){
 }
 async function inpDeleteExisting(name){
   if(!confirm('Hapus foto ini secara permanen dari Supabase?')) return;
-  if((name.startsWith('OPNAME-') || name.includes('_OPNAME_')) && !(await askPassword('Hapus Dokumen Opname','Dokumen opname sangat penting. Masukkan password untuk menghapus foto ini.'))) return;
+  if((docBase(name).startsWith('OPNAME-') || docBase(name).includes('_OPNAME_')) && !(await askPassword('Hapus Dokumen Opname','Dokumen opname sangat penting. Masukkan password untuk menghapus foto ini.'))) return;
   const { error } = await sbClient.storage.from(SB_BUCKET).remove([name]);
   if(error) return inpMsg('Gagal menghapus foto: '+error.message,'err');
   logActivity("HAPUS_DOK", inpEditRec?`${inpEditRec.nama||inpEditRec.c_code} (${inpEditRec.c_code})`:name, "Hapus foto: "+name);
@@ -4533,7 +4687,7 @@ async function inpSave(){
       const oldKey=inpRecKey(rec), newKey=inpKeyFor(dateObj,pol,newCode);
       if(oldKey && newKey && oldKey!==newKey){
         for(const d of (docMap[oldKey]||[])){
-          const { error:me } = await sbClient.storage.from(SB_BUCKET).move(d.name, newKey + inpKeySuffix(oldKey, d.name));
+          const { error:me } = await sbClient.storage.from(SB_BUCKET).move(d.name, docPathFor(newKey, newKey + inpKeySuffix(oldKey, docBase(d.name))));
           if(me){ moveFail++; moveMsg=me.message||String(me); }
         }
       }
@@ -4550,7 +4704,7 @@ async function inpSave(){
     for(let i=0;i<nPh;i++){
       try{
         const comp=await compressImage(inpPhotos[i].blob);
-        const { error } = await sbClient.storage.from(SB_BUCKET).upload(`${key}_${Date.now()}${i}.jpg`, comp, { contentType:'image/jpeg' });
+        const { error } = await sbClient.storage.from(SB_BUCKET).upload(docPathFor(key, `${key}_${Date.now()}${i}.jpg`), comp, { contentType:'image/jpeg' });
         if(error) throw error;
       }catch(e){ console.error(e); fail++; }
     }
@@ -4693,7 +4847,7 @@ async function custMovePhotos(oldNorm, newNorm){
     if(!key.startsWith(oldNorm + '-')) continue;
     const newKey = newNorm + key.slice(oldNorm.length);
     for(const d of docMap[key]){
-      const { error } = await sbClient.storage.from(SB_BUCKET).move(d.name, newKey + d.name.slice(key.length));
+      const { error } = await sbClient.storage.from(SB_BUCKET).move(d.name, docPathFor(newKey, newKey + docBase(d.name).slice(key.length)));
       if(error) fail++;
     }
   }
