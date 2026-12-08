@@ -973,13 +973,13 @@ footer.credit{text-align:center;padding:2rem 1rem 0;font-size:11px;color:var(--i
     <!-- Grup 4: pindah halaman -->
     <div class="hdr-group">
       <button type="button" class="icon-btn" id="btn-purge-docs" style="display:none" onclick="openPurgeDocs()" title="Hapus foto dokumentasi per bulan untuk mengosongkan storage (permanen)">
-        <span class="lbl">Hapus Foto per Bulan</span>
+        <span aria-hidden="true">🗑</span><span class="lbl">Hapus Foto per Bulan</span>
       </button>
       <button type="button" class="icon-btn" id="btn-backup-docs" style="display:none" onclick="backupDocsZip()" title="Unduh semua foto dokumentasi sebagai file ZIP (cadangan)">
-        <span class="lbl">Backup Foto (ZIP)</span>
+        <span aria-hidden="true">📦</span><span class="lbl">Backup Foto (ZIP)</span>
       </button>
       <button type="button" class="icon-btn" id="btn-migrate-docs" style="display:none" onclick="migrateDocsToFolders()" title="Pindahkan foto lama ke folder per customer (sekali jalan)">
-        <span class="lbl">Rapikan Foto</span>
+        <span aria-hidden="true">🗂</span><span class="lbl">Rapikan Foto</span>
       </button>
       <a class="icon-btn" id="btn-stock-kim" href="stock-kim.html" style="display:none" title="Cek stock gudang pallet KIM (khusus Staff KIM)" onclick="try{localStorage.setItem('stock-kim-btn-last-seen', new Date().toDateString())}catch(e){}">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V9l7-5 7 5v12"/><path d="M9 21v-6h6v6"/><path d="M9 13h.01M15 13h.01M9 9h.01M15 9h.01"/></svg>
@@ -2811,6 +2811,7 @@ function enterApp(){
   document.getElementById('login-screen').style.display = 'none';
   resetMobileZoom();
   applyRoleUI();
+  if (authRole === 'admin') loadDocMap();   // supaya tombol Backup/Rapikan/Hapus langsung tampil tanpa harus buka detail customer
 
   if (authRole === 'customer'){
     // Customer dikunci ke halaman detail miliknya sendiri — tidak bisa ke daftar / customer lain.
