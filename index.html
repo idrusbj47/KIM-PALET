@@ -1308,23 +1308,45 @@ function docKeyFor(date, noPol, custCode){
   return `${codeStr}-${dateStr}_${polStr}`;
 }
 
+/* Struktur bucket: <KODE_CUSTOMER>/<nama_file>.jpg  (file lama di root bucket tetap terbaca) */
+const DOC_PAGE = 1000;
+function docKeyFromName(name){
+  const base = String(name || '').split('/').pop();
+  const parts = base.split('_');
+  if (parts.length < 2) return null;
+  if (base.startsWith('OPNAME-')) return parts[0];                              // OPNAME-KODE-TANGGAL_timestamp.jpg
+  if (parts.length >= 3 && parts[1] === 'OPNAME') return 'OPNAME-' + parts[0];  // nama lama: KODE-TANGGAL_OPNAME_timestamp.jpg
+  return parts[0] + '_' + parts[1];
+}
+async function docListAll(prefix){
+  const out = [];
+  for (let offset = 0; ; offset += DOC_PAGE){
+    const { data, error } = await sbClient.storage.from(SB_BUCKET)
+      .list(prefix, { limit: DOC_PAGE, offset, sortBy: { column: 'name', order: 'asc' } });
+    if (error) throw error;
+    if (!data || !data.length) break;
+    out.push(...data);
+    if (data.length < DOC_PAGE) break;
+  }
+  return out;
+}
 async function loadDocMap(){
   if (!sbClient) return;
   try{
-    const { data, error } = await sbClient.storage.from(SB_BUCKET).list('', { limit: 2000, sortBy: { column: 'name', order: 'asc' } });
-    if (error) throw error;
+    const root = await docListAll('');
+    const isFile = f => f.id && f.name !== '.emptyFolderPlaceholder';
+    const folders = root.filter(f => !f.id && f.name && f.name !== '.emptyFolderPlaceholder').map(f => f.name);
+    const inFolders = await Promise.all(folders.map(async fo =>
+      (await docListAll(fo)).filter(isFile).map(f => fo + '/' + f.name)));
+    const names = root.filter(isFile).map(f => f.name).concat(...inFolders);
     const map = {};
-    (data || []).forEach(f => {
-      const parts = f.name.split('_');
-      if (parts.length < 2) return;
-      let key;
-      if (f.name.startsWith('OPNAME-')) key = parts[0];                           // nama baru: OPNAME-KODE-TANGGAL_timestamp.jpg
-      else if (parts.length >= 3 && parts[1] === 'OPNAME') key = 'OPNAME-' + parts[0]; // nama lama: KODE-TANGGAL_OPNAME_timestamp.jpg
-      else key = parts[0] + '_' + parts[1];
-      const { data: pub } = sbClient.storage.from(SB_BUCKET).getPublicUrl(f.name);
+    names.forEach(name => {
+      const key = docKeyFromName(name);
+      if (!key) return;
+      const { data: pub } = sbClient.storage.from(SB_BUCKET).getPublicUrl(name);
       if (!pub || !pub.publicUrl) return;
       if (!map[key]) map[key] = [];
-      map[key].push({ url: pub.publicUrl, name: f.name });
+      map[key].push({ url: pub.publicUrl, name });
     });
     docMap = map;
   } catch(e){
