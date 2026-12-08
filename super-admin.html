@@ -972,6 +972,9 @@ footer.credit{text-align:center;padding:2rem 1rem 0;font-size:11px;color:var(--i
 
     <!-- Grup 4: pindah halaman -->
     <div class="hdr-group">
+      <button type="button" class="icon-btn" id="btn-purge-docs" style="display:none" onclick="openPurgeDocs()" title="Hapus foto dokumentasi per bulan untuk mengosongkan storage (permanen)">
+        <span class="lbl">Hapus Foto per Bulan</span>
+      </button>
       <button type="button" class="icon-btn" id="btn-backup-docs" style="display:none" onclick="backupDocsZip()" title="Unduh semua foto dokumentasi sebagai file ZIP (cadangan)">
         <span class="lbl">Backup Foto (ZIP)</span>
       </button>
@@ -1551,6 +1554,18 @@ function docKeyFor(date, noPol, custCode){
 /* ---- Struktur penyimpanan: <KODE_CUSTOMER>/<nama_file>.jpg  (mis. 981/981-2026-12-08_B9285KXT_1765...jpg)
    File lama yang masih di root bucket tetap terbaca; pindahkan lewat tombol "Rapikan Foto" (muncul otomatis). ---- */
 const DOC_PAGE = 1000;
+// Hanya akun ini yang boleh Rapikan Foto & Hapus Foto per Bulan (Backup tetap untuk semua admin).
+const DOC_OWNER_EMAIL = 'alidrus472@gmail.com';
+let docOwnerOk = false;
+async function refreshDocOwner(){
+  try{
+    const { data } = await sbClient.auth.getSession();
+    const em = data && data.session && data.session.user && data.session.user.email;
+    docOwnerOk = !!em && em.trim().toLowerCase() === DOC_OWNER_EMAIL;
+  }catch(e){ docOwnerOk = false; }
+  return docOwnerOk;
+}
+function docOwnerOnlyMsg(){ alert('Fitur ini hanya bisa dipakai oleh akun ' + DOC_OWNER_EMAIL + '.'); }
 let docLegacyNames = [];   // file yang masih di root bucket (belum masuk folder customer)
 function docBase(name){ return String(name||'').split('/').pop(); }
 function docFolderOfKey(key){
@@ -1590,10 +1605,10 @@ async function loadDocMap(){
     // isi tiap folder customer dimuat paralel (jumlah customer kecil, jadi cepat)
     const inFolders = await Promise.all(folders.map(async fo => {
       const items = await docListAll(fo);
-      return items.filter(f => f.id && f.name !== '.emptyFolderPlaceholder').map(f => ({ name: fo + '/' + f.name }));
+      return items.filter(f => f.id && f.name !== '.emptyFolderPlaceholder').map(f => ({ name: fo + '/' + f.name, size: Number(f.metadata && f.metadata.size) || 0 }));
     }));
-    const all = legacy.map(f => ({ name: f.name })).concat(...inFolders);
-    docLegacyNames = legacy.map(f => f.name);
+    const all = legacy.map(f => ({ name: f.name, size: Number(f.metadata && f.metadata.size) || 0 })).concat(...inFolders);
+    docLegacyNames = legacy.map(f => f.name).filter(n => { const k = docKeyFromName(n); return k && docFolderOfKey(k); });
     const map = {};
     all.forEach(f => {
       const key = docKeyFromName(f.name);
@@ -1601,9 +1616,10 @@ async function loadDocMap(){
       const { data: pub } = sbClient.storage.from(SB_BUCKET).getPublicUrl(f.name);
       if (!pub || !pub.publicUrl) return;
       if (!map[key]) map[key] = [];
-      map[key].push({ url: pub.publicUrl, name: f.name });
+      map[key].push({ url: pub.publicUrl, name: f.name, size: f.size || 0 });
     });
     docMap = map;
+    await refreshDocOwner();
     updateMigrateBtn();
   } catch(e){
     console.warn('Gagal memuat daftar dokumentasi SJ:', e.message || e);
@@ -1612,11 +1628,13 @@ async function loadDocMap(){
 function updateMigrateBtn(){
   const b = document.getElementById('btn-migrate-docs');
   if (!b) return;
-  const show = docLegacyNames.length > 0 && typeof authRole !== 'undefined' && authRole === 'admin';
+  const show = docOwnerOk && docLegacyNames.length > 0 && typeof authRole !== 'undefined' && authRole === 'admin';
   b.style.display = show ? '' : 'none';
   const l = b.querySelector('.lbl'); if (l) l.textContent = `Rapikan Foto (${docLegacyNames.length})`;
   const bb = document.getElementById('btn-backup-docs');
   if (bb) bb.style.display = (typeof authRole !== 'undefined' && authRole === 'admin') ? '' : 'none';
+  const pb = document.getElementById('btn-purge-docs');
+  if (pb) pb.style.display = (docOwnerOk && typeof authRole !== 'undefined' && authRole === 'admin') ? '' : 'none';
 }
 /* ---- BACKUP: unduh semua foto bucket sebagai ZIP (dipecah per ~120 MB supaya browser tidak kehabisan memori) ---- */
 async function docListEveryFile(){
@@ -1639,6 +1657,11 @@ function loadJSZip(){
 }
 async function backupDocsZip(){
   if (!sbClient) return;
+  if (_docBusy) return alert('Masih ada proses foto yang berjalan di halaman ini. Tunggu sampai selesai.');
+  _docBusy = true;
+  try{ await _backupDocsRun(); } finally { _docBusy = false; }
+}
+async function _backupDocsRun(){
   const b = document.getElementById('btn-backup-docs'), lbl = b && b.querySelector('.lbl');
   const oldTxt = lbl ? lbl.textContent : '';
   const setL = t => { if (lbl) lbl.textContent = t; };
@@ -1690,29 +1713,118 @@ async function backupDocsZip(){
   setL(oldTxt || 'Backup Foto (ZIP)');
 }
 
+/* ---- HAPUS FOTO PER BULAN (permanen) ----
+   Bulan = bulan tanggal surat jalan (dari nama file), bukan bulan upload. Foto OPNAME tidak pernah ikut terhapus.
+   Syarat: sudah Backup ZIP di sesi ini + password + ketik bulan untuk konfirmasi. Data transaksi di tabel tidak disentuh. */
+function docMonthStats(){
+  const st = {};
+  Object.keys(docMap).forEach(key => {
+    if (key.startsWith('OPNAME-')) return;
+    const m = key.match(/-(\d{4})-(\d{2})-\d{2}_/);
+    if (!m) return;
+    const ym = m[1] + '-' + m[2];
+    const o = st[ym] || (st[ym] = { n: 0, bytes: 0, names: [] });
+    docMap[key].forEach(d => { o.n++; o.bytes += d.size || 0; o.names.push(d.name); });
+  });
+  return st;
+}
+function docFmtBytes(b){ return b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB'; }
+async function openPurgeDocs(){
+  if (!(await refreshDocOwner())) return docOwnerOnlyMsg();
+  const old = document.getElementById('purge-overlay'); if (old) old.remove();
+  const st = docMonthStats(), months = Object.keys(st).sort();
+  const ov = document.createElement('div');
+  ov.id = 'purge-overlay';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
+  ov.onclick = e => { if (e.target === ov) ov.remove(); };
+  const rows = months.map(ym => `<label style="display:flex;align-items:center;gap:10px;padding:9px 4px;border-bottom:1px solid var(--border);cursor:pointer">
+      <input type="radio" name="purge-ym" value="${ym}">
+      <span style="flex:1;font-weight:600">${ym}</span>
+      <span style="color:var(--ink2);font-size:12.5px">${st[ym].n} foto · ${docFmtBytes(st[ym].bytes)}</span></label>`).join('');
+  ov.innerHTML = `<div style="background:var(--surface);color:var(--ink);width:100%;max-width:440px;max-height:85vh;overflow:auto;border-radius:16px;padding:18px 18px 16px;border:1px solid var(--border2)">
+    <div style="font-weight:700;font-size:16px;margin-bottom:4px">🗑 Hapus Foto per Bulan</div>
+    <div style="font-size:12.5px;color:var(--ink2);margin-bottom:10px;line-height:1.5">Hapus <b>permanen</b> semua foto SJ pada bulan yang dipilih (berdasarkan tanggal surat jalan). Foto OPNAME tidak ikut terhapus. Data transaksi tidak berubah.</div>
+    ${rows || '<div style="color:var(--ink3);padding:14px 0">Tidak ada foto yang bisa dihapus.</div>'}
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+      <button type="button" class="icon-btn" id="purge-cancel">Batal</button>
+      <button type="button" class="icon-btn" id="purge-go" style="border-color:var(--red);color:var(--red)">Hapus bulan terpilih</button>
+    </div></div>`;
+  document.body.appendChild(ov);
+  document.getElementById('purge-cancel').onclick = () => ov.remove();
+  document.getElementById('purge-go').onclick = async () => {
+    const sel = ov.querySelector('input[name="purge-ym"]:checked');
+    if (!sel) return alert('Pilih bulan dulu.');
+    const ym = sel.value; ov.remove();
+    await purgeDocsMonth(ym, st[ym]);
+  };
+}
+async function purgeDocsMonth(ym, info){
+  if (!(await refreshDocOwner())) return docOwnerOnlyMsg();
+  if (_docBusy) return alert('Masih ada proses foto yang berjalan di halaman ini. Tunggu sampai selesai.');
+  _docBusy = true;
+  try{ await _purgeDocsRun(ym, info); } finally { _docBusy = false; }
+}
+async function _purgeDocsRun(ym, info){
+  if (!sbClient || !info || !info.names.length) return;
+  let backed = false; try{ backed = !!sessionStorage.getItem('docs-backup-done'); }catch(e){}
+  if (!backed) return alert('Penghapusan permanen diblokir sampai Backup Foto (ZIP) selesai di sesi ini.\nKlik "Backup Foto (ZIP)" dulu, tunggu sukses, lalu ulangi.');
+  if (!(await inpNeedSession())) return;
+  if (!confirm(`Hapus PERMANEN ${info.n} foto (${docFmtBytes(info.bytes)}) bulan ${ym}?\nTindakan ini tidak bisa dibatalkan.`)) return;
+  if (!(await askPassword('Hapus Foto Bulan ' + ym, `Masukkan password untuk menghapus ${info.n} foto bulan ${ym} secara permanen.`))) return;
+  const typed = prompt(`Ketik ${ym} untuk konfirmasi akhir:`);
+  if (typed === null || typed.trim() !== ym) return alert('Konfirmasi tidak cocok. Tidak ada foto yang dihapus.');
+  const b = document.getElementById('btn-purge-docs'), lbl = b && b.querySelector('.lbl'), oldTxt = lbl ? lbl.textContent : '';
+  let okN = 0, failN = 0, firstErr = '';
+  for (let i = 0; i < info.names.length; i += 100){
+    const chunk = info.names.slice(i, i + 100);
+    if (lbl) lbl.textContent = `Menghapus ${Math.min(i + 100, info.names.length)}/${info.names.length}…`;
+    const { error } = await sbClient.storage.from(SB_BUCKET).remove(chunk);
+    if (error){ failN += chunk.length; if (!firstErr) firstErr = error.message || String(error); } else okN += chunk.length;
+  }
+  if (lbl) lbl.textContent = oldTxt || 'Hapus Foto per Bulan';
+  try{ logActivity('HAPUS_DOK', 'Bulan ' + ym, `Hapus massal foto SJ bulan ${ym}: ${okN} foto`); }catch(e){}
+  await loadDocMap();
+  try{ renderDetail(); }catch(e){}
+  if (failN) alert(`${okN} foto terhapus, ${failN} gagal.\nError: ${firstErr}\nPastikan policy DELETE untuk role authenticated ada di bucket ini.`);
+  else showSuccess('Foto Dihapus', `${okN} foto bulan ${ym} dihapus`);
+}
+
 /* Pindahkan foto lama di root bucket ke folder per customer.
    Klik pertama = UJI 5 foto saja (lalu diverifikasi). Klik berikutnya = sisanya. Aman diulang. */
+let _docBusy = false;   // cegah klik ganda di tab yang sama (backup / rapikan / hapus bulanan)
 async function migrateDocsToFolders(){
+  if (!(await refreshDocOwner())) return docOwnerOnlyMsg();
+  if (_docBusy) return alert('Masih ada proses foto yang berjalan di halaman ini. Tunggu sampai selesai.');
   if (!sbClient || !docLegacyNames.length) return;
   if (!(await inpNeedSession())) return;
+  _docBusy = true;
+  try{ await _migrateDocsRun(); } finally { _docBusy = false; updateMigrateBtn(); }
+}
+async function _migrateDocsRun(){
+  await loadDocMap();   // daftar terbaru (admin lain mungkin sudah memindah sebagian)
+  if (!docLegacyNames.length) return alert('Semua foto sudah rapi. Tidak ada yang perlu dipindah.');
   let backed = false, tested = false;
   try{ backed = !!sessionStorage.getItem('docs-backup-done'); tested = !!sessionStorage.getItem('docs-migrate-tested'); }catch(e){}
   if (!backed && !confirm('Kamu belum menjalankan Backup Foto (ZIP) di sesi ini.\nDisarankan backup dulu. Lanjut tanpa backup?')) return;
   const total = docLegacyNames.length, limit = tested ? total : Math.min(5, total);
   const msg = tested
-    ? `Pindahkan semua sisa ${total} foto lama ke folder per customer?\nNama file tidak berubah. Proses bisa beberapa menit, jangan tutup halaman.`
+    ? `Pindahkan semua sisa ${total} foto lama ke folder per customer?\nNama file tidak berubah. Pastikan admin lain TIDAK sedang menekan Rapikan Foto. Proses bisa beberapa menit, jangan tutup halaman.`
     : `UJI DULU: pindahkan ${limit} foto pertama saja (dari total ${total}), lalu dicek otomatis.\nKalau berhasil, klik tombol ini lagi untuk memindah sisanya.`;
   if (!confirm(msg)) return;
   const b = document.getElementById('btn-migrate-docs'), lbl = b && b.querySelector('.lbl');
   const list = docLegacyNames.slice(0, limit), moved = [];
-  let ok = 0, fail = 0, firstErr = '';
+  let ok = 0, fail = 0, skipped = 0, firstErr = '';
   for (let i = 0; i < list.length; i++){
     const name = list[i], key = docKeyFromName(name);
     if (lbl) lbl.textContent = `Memindah ${i + 1}/${list.length}…`;
     if (!key || !docFolderOfKey(key)) { fail++; continue; }
     const dest = docPathFor(key, name);
     const { error } = await sbClient.storage.from(SB_BUCKET).move(name, dest);
-    if (error) { fail++; if (!firstErr) firstErr = error.message || String(error); } else { ok++; moved.push(dest); }
+    if (error) {
+      const em = error.message || String(error);
+      if (/not.?found|does not exist|no such/i.test(em)) { skipped++; moved.push(dest); }   // sudah dipindah admin lain
+      else { fail++; if (!firstErr) firstErr = em; }
+    } else { ok++; moved.push(dest); }
   }
   await loadDocMap();
   try{ renderDetail(); }catch(e){}
@@ -1720,7 +1832,7 @@ async function migrateDocsToFolders(){
   const present = new Set(); Object.values(docMap).forEach(arr => arr.forEach(d => present.add(d.name)));
   const missing = moved.filter(m => !present.has(m)).length;
   if (fail || missing){
-    alert(`${ok} foto dipindah, ${fail} gagal, ${missing} tidak ditemukan saat verifikasi.\nError pertama: ${firstErr || '-'}\nKalau soal izin, jalankan SQL policy UPDATE di Supabase lalu coba lagi.`);
+    alert(`${ok} foto dipindah${skipped ? ', ' + skipped + ' sudah dipindah admin lain' : ''}, ${fail} gagal, ${missing} tidak ditemukan saat verifikasi.\nError pertama: ${firstErr || '-'}\nKalau soal izin, jalankan SQL policy UPDATE di Supabase lalu coba lagi.`);
   } else if (!tested){
     try{ sessionStorage.setItem('docs-migrate-tested', '1'); }catch(e){}
     alert(`Uji berhasil: ${ok} foto sudah ada di folder customer dan terbaca di halaman.\nCek sekilas di Supabase Storage, lalu klik tombol Rapikan Foto lagi untuk memindah sisanya (${docLegacyNames.length} foto).`);
