@@ -5270,6 +5270,7 @@ new MutationObserver(updateScrollLock).observe(document.body,{subtree:true,child
 .st-mx th{font-size:9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap!important}
 .st-mx th:first-child{width:26%}.st-mx th:not(:first-child),.st-mx td:not(:first-child){width:auto}
 .st-mx td.mx{cursor:pointer;font-weight:700}.st-mx td.self{color:var(--green)}.st-mx td.cross{color:#c2570c}.st-mx td.tot{color:var(--ink)}.st-mx td.pick{background:var(--brass-bg);outline:1.5px solid var(--brass-mid);outline-offset:-1.5px}
+.st-rc th{white-space:normal}.st-rc td.mx{cursor:pointer;font-weight:700}.st-rc td.self{color:var(--green)}.st-rc td.cross{color:#c2570c}.st-rc td.pick{background:var(--brass-bg);outline:1.5px solid var(--brass-mid);outline-offset:-1.5px}.st-rc th:not(:first-child),.st-rc td:not(:first-child){width:22%}
 .mx-cross-lg{color:#c2570c;font-weight:700}.mx-self-lg{color:var(--green);font-weight:700}
 .st-list{max-height:260px;overflow:auto;border:1px solid var(--border);border-radius:10px}
 .st-li{padding:8px 10px;border-bottom:1px solid var(--border)}.st-li:last-child{border-bottom:none}
@@ -5284,7 +5285,7 @@ new MutationObserver(updateScrollLock).observe(document.body,{subtree:true,child
   </div>
 </div>
 <script>
-let _stTok=0, _stLog=[], _stTrx=[], _stNick={}, _stTab='bulan', _stMonth='', _stSel=null, _stEnt=[], _stMxIn=[], _stMxUp=[];
+let _stTok=0, _stLog=[], _stTrx=[], _stNick={}, _stTab='bulan', _stMonth='', _stSel=null, _stRec=null, _stEnt=[], _stMxIn=[], _stMxUp=[];
 const ST_OLD='Data lama (tanpa log)';
 function stNorm(v){ return String(v||'').trim().toUpperCase().replace(/[^A-Z0-9]/g,''); }
 function stMonthLabel(k){ const [y,m]=k.split('-'); return new Date(+y,+m-1,1).toLocaleDateString('id-ID',{month:'short',year:'numeric'}); }
@@ -5329,7 +5330,8 @@ async function openStat(){
   }
 }
 function stPick(i,j){ _stSel=(_stSel&&_stSel.i===i&&_stSel.j===j)?null:{i,j}; stRender(); }
-function stSet(tab,month){ _stSel=null; if(tab!=null) _stTab=tab; if(month!=null) _stMonth=month; stRender(); }
+function stPickRec(i){ _stRec=(_stRec===i)?null:i; stRender(); }
+function stSet(tab,month){ _stSel=null; _stRec=null; if(tab!=null) _stTab=tab; if(month!=null) _stMonth=month; stRender(); }
 function stRender(){
   const body=document.getElementById('st-body'), tally=()=>({inp:0,ada:0,nodoc:0,foto:0,up:0});
   // 1) siapa yang menginput tiap transaksi (input pertama di log menang)
@@ -5390,7 +5392,7 @@ function stRender(){
     content=`<div class="st-h" style="margin-top:4px"><span>${adminRows.length} admin</span><select onchange="stSet(null,this.value)">${opts}</select></div>`+
       (adminRows.length?`<table class="st-tbl">${head('Admin',1)}<tbody>`+adminRows.map(x=>row(real(x[0]),x[1],'',1)).join('')+`</tbody></table>`:'<div class="log-empty">Belum ada data.</div>');
   } else if(_stTab==='telusur'){
-    const E=_stEnt.filter(e=>!_stMonth||e.ym===_stMonth), cell={}, rt={}, ct={};
+    const E=_stEnt.filter(e=>!_stMonth||e.ym===_stMonth).map(e=>Object.assign({},e,{ip:usedKeys.has(e.key)?e.ip:ST_OLD})), cell={}, rt={}, ct={};
     E.forEach(e=>{ cell[e.ip+'|'+e.up]=(cell[e.ip+'|'+e.up]||0)+e.n; rt[e.ip]=(rt[e.ip]||0)+e.n; ct[e.up]=(ct[e.up]||0)+e.n; });
     const ips=Object.keys(rt).sort((a,b)=>rt[b]-rt[a]), ups=Object.keys(ct).sort((a,b)=>ct[b]-ct[a]);
     _stMxIn=ips; _stMxUp=ups;
@@ -5404,14 +5406,37 @@ function stRender(){
         `<tr class="st-total"><td>Total</td>${ups.map(u=>`<td>${ct[u]}</td>`).join('')}<td>${E.reduce((a,e)=>a+e.n,0)}</td></tr></tbody></table>`+
         `<div class="st-note" style="margin-top:6px">Ketuk angka untuk melihat daftar transaksinya. <span class="mx-cross-lg">Oranye</span> = diupload admin lain, <span class="mx-self-lg">hijau</span> = diupload penginputnya sendiri.</div>`;
     }
+    let selHtml='';
     if(sel){
       const ip=ips[sel.i], up=sel.j>=0?ups[sel.j]:null;
       const L=E.filter(e=>e.ip===ip&&(!up||e.up===up)).sort((a,b)=>String(b.time).localeCompare(String(a.time)));
-      h+=`<div class="st-h" style="margin-top:14px"><span>${L.length} catatan · input ${real(ip)}${up?' · upload '+real(up):''}</span></div><div class="st-list">`+
+      selHtml=`<div class="st-h" style="margin-top:14px"><span>${L.length} catatan · input ${real(ip)}${up?' · upload '+real(up):''}</span></div><div class="st-list">`+
         L.slice(0,300).map(e=>{ const m=e.key.match(/^(.*?)-(\d{4}-\d{2}-\d{2})_(.*)$/)||[]; const code=m[1]||'', nm=codeName[code]||''; return `<div class="st-li"><div class="st-li1">${m[2]?new Date(m[2]+'T00:00:00').toLocaleDateString('id-ID',{day:'2-digit',month:'short',year:'numeric'}):'—'} · ${logEsc(nm?nm+' ('+code+')':code)} · ${logEsc(m[3]||'')}</div><div class="st-li2">${e.n} foto · upload ${logEsc(e.up)} · ${logEsc(fmtT(e.time))} · ${e.kind}</div></div>`; }).join('')+
         (L.length>300?`<div class="st-note">Menampilkan 300 terbaru dari ${L.length}.</div>`:'')+`</div>`;
     }
-    content=h;
+    // rekonsiliasi: foto yang ada sekarang vs foto yang tercatat di log, per penginput
+    const kAct={}, kLog={};
+    Object.keys(docMap).forEach(k=>{ if(k.startsWith('OPNAME-')) return; const m=k.match(/-(\d{4}-\d{2})-\d{2}_/); if(!m||(_stMonth&&m[1]!==_stMonth)) return; kAct[k]=docMap[k].length; });
+    E.forEach(e=>{ kLog[e.key]=(kLog[e.key]||0)+e.n; });
+    const keyIp=k=>usedKeys.has(k)?(whoOf[k]||ST_OLD):ST_OLD, rec={}, byIp={};
+    new Set([...Object.keys(kAct),...Object.keys(kLog)]).forEach(k=>{
+      const ip=keyIp(k), a=kAct[k]||0, l=kLog[k]||0, r=rec[ip]||(rec[ip]={act:0,lg:0});
+      r.act+=a; r.lg+=l; if(a!==l) (byIp[ip]||(byIp[ip]=[])).push({k,a,l});
+    });
+    const rips=Object.keys(rec).sort((a,b)=>rec[b].act-rec[a].act);
+    const sumR=rips.reduce((t,i)=>({act:t.act+rec[i].act,lg:t.lg+rec[i].lg}),{act:0,lg:0});
+    const sg=d=>d>0?'+'+d:String(d);
+    h+=`<div class="st-h" style="margin-top:16px"><span>Cocokkan: foto sekarang vs tercatat di log</span></div><table class="st-tbl st-rc"><thead><tr><th>Input oleh</th><th>Foto sekarang</th><th>Tercatat di log</th><th>Selisih</th></tr></thead><tbody>`+
+      rips.map((ip,i)=>{ const r=rec[ip], d=r.act-r.lg; return `<tr><td>${real(ip)}</td><td>${r.act}</td><td>${r.lg}</td><td class="${d?'mx '+(d>0?'cross':'self'):''}${_stRec===i?' pick':''}"${d?` onclick="stPickRec(${i})"`:''}>${d?sg(d):'0'}</td></tr>`; }).join('')+
+      `<tr class="st-total"><td>Total</td><td>${sumR.act}</td><td>${sumR.lg}</td><td>${sg(sumR.act-sumR.lg)}</td></tr></tbody></table>`+
+      `<div class="st-note" style="margin-top:6px"><b>+</b> = foto ada tapi tidak tercatat di log (di-upload sebelum log dipasang, atau log gagal tersimpan). <b>−</b> = tercatat di log tapi fotonya sudah dihapus. Ketuk selisih untuk melihat transaksinya.</div>`;
+    if(_stRec!=null&&rips[_stRec]!=null){
+      const ip=rips[_stRec], L=(byIp[ip]||[]).sort((x,y)=>Math.abs(y.a-y.l)-Math.abs(x.a-x.l));
+      h+=`<div class="st-h" style="margin-top:12px"><span>${L.length} transaksi selisih · ${real(ip)}</span></div><div class="st-list">`+
+        L.slice(0,300).map(x=>{ const m=x.k.match(/^(.*?)-(\d{4}-\d{2}-\d{2})_(.*)$/)||[]; const code=m[1]||'', nm=codeName[code]||'', d=x.a-x.l; return `<div class="st-li"><div class="st-li1">${m[2]?new Date(m[2]+'T00:00:00').toLocaleDateString('id-ID',{day:'2-digit',month:'short',year:'numeric'}):'—'} · ${logEsc(nm?nm+' ('+code+')':code)} · ${logEsc(m[3]||'')}</div><div class="st-li2">foto sekarang ${x.a} · tercatat ${x.l} · ${d>0?d+' foto tak tercatat di log':(-d)+' foto sudah dihapus'}</div></div>`; }).join('')+
+        (L.length>300?`<div class="st-note">Menampilkan 300 dari ${L.length}.</div>`:'')+`</div>`;
+    }
+    content=h+selHtml;
   } else {
     const list=adminsAll.map(a=>[a,sumAdmin(a,'')]).filter(x=>x[1].inp||x[1].foto||x[1].up).sort((x,y)=>y[1].inp-x[1].inp);
     content=list.length?list.map(([a,t])=>{
