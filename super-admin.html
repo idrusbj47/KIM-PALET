@@ -5252,16 +5252,16 @@ new MutationObserver(updateScrollLock).observe(document.body,{subtree:true,child
 #st-overlay.closing{animation:ovOut .24s ease both!important}
 #st-overlay.on .st-card{animation:cardIn .26s cubic-bezier(.2,.9,.3,1) both}
 #st-overlay.closing .st-card{animation:cardOut .24s ease both!important}
-.st-card{position:relative;background:var(--surface);color:var(--ink);width:100%;max-width:520px;max-height:min(80vh,640px);border-radius:18px;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.35);overflow:hidden}
-.st-body{overflow:auto;padding:12px 18px 16px;overscroll-behavior:contain}
-.st-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.st-card{position:relative;background:var(--surface);color:var(--ink);width:100%;max-width:680px;max-height:min(84vh,700px);border-radius:18px;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.35);overflow:hidden}
+.st-body{overflow-y:auto;overflow-x:hidden;padding:12px 18px 16px;overscroll-behavior:contain}
+.st-sum{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .st-box{border:1px solid var(--border);background:var(--bg);border-radius:12px;padding:9px 6px;text-align:center}
 .st-box b{display:block;font-size:20px;font-family:'Fraunces',serif;line-height:1.1}
-.st-box span{font-size:10.5px;color:var(--ink3);font-weight:700;text-transform:uppercase;letter-spacing:.03em}
+.st-box span{font-size:9.5px;color:var(--ink3);font-weight:700;text-transform:uppercase;letter-spacing:.03em}
 .st-box.ok b{color:var(--green)}.st-box.bad b{color:var(--red)}
 .st-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.04em;margin:16px 0 6px}
 .st-h select{padding:5px 8px;font-size:12px;border-radius:8px;border:1px solid var(--border2);background:var(--bg);color:var(--ink);font-family:inherit}
-.st-tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.st-tbl{width:100%;table-layout:fixed;border-collapse:collapse;font-size:12.5px}.st-tbl th:not(:first-child),.st-tbl td:not(:first-child){width:15%}
 .st-tbl th{font-size:10.5px;color:var(--ink3);text-transform:uppercase;text-align:right;padding:4px 6px;border-bottom:1px solid var(--border)}
 .st-tbl td{text-align:right;padding:7px 6px;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums}
 .st-tbl th:first-child,.st-tbl td:first-child{text-align:left;word-break:break-all}
@@ -5276,51 +5276,73 @@ new MutationObserver(updateScrollLock).observe(document.body,{subtree:true,child
   </div>
 </div>
 <script>
-let _stTok=0, _stRows=[];
-function stFoto(r){ const d=r.detail||{}; if(r.action==='UPLOAD_DOK') return 1; if(typeof d.foto==='number') return d.foto; const m=String(d.ringkasan||'').match(/(\d+)\s*foto/); return m?+m[1]:0; }
+let _stTok=0, _stRows=[], _stTrx=new Set(), _stNick={};
 function stMonthKey(r){ const t=new Date(r.created_at); return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0'); }
 function stMonthLabel(k){ const [y,m]=k.split('-'); return new Date(+y,+m-1,1).toLocaleDateString('id-ID',{month:'short',year:'numeric'}); }
+function stWho(r){
+  const em=String(r.user_email||'').toLowerCase();
+  return _stNick[em]||(r.user_id&&_stNick[r.user_id])||(em?em.split('@')[0]:'(tanpa nama)');
+}
+function stNorm(v){ return String(v||'').trim().toUpperCase().replace(/[^A-Z0-9]/g,''); }
+/* kunci dokumen sebuah input, dibentuk ulang dari isi log: "NAMA (KODE)" + "TGL · NOPOL · IN .." */
+function stKey(r){
+  const m=String(r.target||'').match(/\(([^()]*)\)\s*$/), p=String((r.detail&&r.detail.ringkasan)||'').split(' · ');
+  if(!m||p.length<2) return null;
+  const code=stNorm(m[1]), pol=stNorm(p[1]), tgl=p[0].trim();
+  return (code&&pol&&/^\d{4}-\d{2}-\d{2}$/.test(tgl)) ? `${code}-${tgl}_${pol}` : null;
+}
 async function openStat(){
   const o=document.getElementById('st-overlay'); _stTok++; o.classList.remove('closing'); o.classList.add('on');
   document.getElementById('st-body').innerHTML='<div class="log-empty">Memuat…</div>';
-  document.getElementById('st-sub').textContent='Dihitung dari log aktivitas semua admin';
+  document.getElementById('st-sub').textContent='Dihitung dari log input & data transaksi/foto saat ini';
   try{
+    if(!docMap||!Object.keys(docMap).length) await loadDocMap();
     let all=[], off=0; const PG=1000;
     for(;;){
-      const { data, error } = await sbClient.from('pallet_activity_log').select('action,user_email,created_at,detail').in('action',['INPUT_TRX','UPLOAD_DOK']).order('created_at',{ascending:false}).range(off,off+PG-1);
+      const { data, error } = await sbClient.from('pallet_activity_log').select('*').eq('action','INPUT_TRX').order('created_at',{ascending:false}).range(off,off+PG-1);
       if(error) throw error;
       all=all.concat(data||[]); if(!data||data.length<PG||all.length>=20000) break; off+=PG;
     }
-    _stRows=all; stRender('');
+    const tk=new Set(); off=0;
+    for(;;){
+      const { data, error } = await sbClient.from('pallet_transaksi').select('tanggal,c_code,no_mobil').range(off,off+PG-1);
+      if(error) throw error;
+      (data||[]).forEach(t=>{ tk.add(`${stNorm(t.c_code)}-${String(t.tanggal).slice(0,10)}_${stNorm(t.no_mobil)}`); });
+      if(!data||data.length<PG) break; off+=PG;
+    }
+    _stNick={};
+    try{
+      const { data:pf } = await sbClient.from('staff_profiles').select('*');
+      (pf||[]).forEach(p=>{ const n=(p.nickname||'').trim(); if(!n) return; if(p.email) _stNick[String(p.email).toLowerCase()]=n; if(p.user_id) _stNick[p.user_id]=n; });
+    }catch(e){ console.warn('Nickname tidak terbaca, pakai email:',e); }
+    _stTrx=tk; _stRows=all; stRender('');
   }catch(e){
     document.getElementById('st-body').innerHTML='<div class="log-empty">Gagal memuat statistik: '+logEsc(e.message||e)+'<br><br>Pastikan 07_activity_log.sql sudah dijalankan di Supabase.</div>';
   }
 }
 function stRender(selMonth){
-  const body=document.getElementById('st-body'), rows=_stRows;
-  const tally=()=>({inp:0,doc:0,nodoc:0});
+  const body=document.getElementById('st-body');
+  const tally=()=>({inp:0,ada:0,nodoc:0,foto:0});
   const tot=tally(), perMonth={}, perAdmin={};
-  rows.forEach(r=>{
-    const mk=stMonthKey(r), ad=r.user_email||'(tanpa email)', f=stFoto(r);
-    const pm=perMonth[mk]||(perMonth[mk]=tally());
-    const inMonth=!selMonth||selMonth===mk;
-    const pa=perAdmin[ad]||(perAdmin[ad]=tally());
-    if(r.action==='INPUT_TRX'){ pm.inp++; pm.doc+=f; if(!f) pm.nodoc++; if(inMonth){ pa.inp++; pa.doc+=f; if(!f) pa.nodoc++; } }
-    else { pm.doc+=f; if(inMonth) pa.doc+=f; }
+  _stRows.forEach(r=>{
+    const key=stKey(r); if(!key||!_stTrx.has(key)) return;   // transaksi sudah dihapus/diubah: tidak dihitung
+    const mk=stMonthKey(r), ad=stWho(r), n=(docMap[key]||[]).length;
+    const pm=perMonth[mk]||(perMonth[mk]=tally()), pa=perAdmin[ad]||(perAdmin[ad]=tally());
+    const add=t=>{ t.inp++; t.foto+=n; if(n) t.ada++; else t.nodoc++; };
+    add(pm); if(!selMonth||selMonth===mk){ add(pa); add(tot); }
   });
-  Object.keys(perMonth).forEach(k=>{ if(!selMonth||selMonth===k){ const m=perMonth[k]; tot.inp+=m.inp; tot.doc+=m.doc; tot.nodoc+=m.nodoc; } });
   const months=Object.keys(perMonth).sort().reverse();
-  const adminList=Object.keys(perAdmin).filter(a=>perAdmin[a].inp||perAdmin[a].doc).sort((a,b)=>(perAdmin[b].inp+perAdmin[b].doc)-(perAdmin[a].inp+perAdmin[a].doc));
+  const adminList=Object.keys(perAdmin).filter(a=>perAdmin[a].inp).sort((a,b)=>perAdmin[b].inp-perAdmin[a].inp);
   const opts='<option value="">Semua bulan</option>'+months.map(k=>`<option value="${k}"${k===selMonth?' selected':''}>${stMonthLabel(k)}</option>`).join('');
+  const head=f=>`<thead><tr><th>${f}</th><th>Input</th><th>Ada dok</th><th>Tanpa dok</th><th>Foto</th></tr></thead>`;
+  const row=(n,m)=>`<tr><td>${n}</td><td>${m.inp}</td><td>${m.ada}</td><td${m.nodoc?' class="bad"':''}>${m.nodoc}</td><td>${m.foto}</td></tr>`;
   body.innerHTML=
-    `<div class="st-sum"><div class="st-box"><b>${tot.inp}</b><span>Inputan</span></div><div class="st-box ok"><b>${tot.doc}</b><span>Dokumen</span></div><div class="st-box bad"><b>${tot.nodoc}</b><span>Tanpa dok</span></div></div>`+
+    `<div class="st-sum"><div class="st-box"><b>${tot.inp}</b><span>Input</span></div><div class="st-box ok"><b>${tot.ada}</b><span>Ada dok</span></div><div class="st-box bad"><b>${tot.nodoc}</b><span>Tanpa dok</span></div><div class="st-box"><b>${tot.foto}</b><span>Foto</span></div></div>`+
     `<div class="st-h"><span>Per bulan</span></div>`+
-    (months.length?`<table class="st-tbl"><thead><tr><th>Bulan</th><th>Input</th><th>Dokumen</th><th>Tanpa dok</th></tr></thead><tbody>`+
-      months.slice(0,12).map(k=>{const m=perMonth[k];return `<tr><td>${stMonthLabel(k)}</td><td>${m.inp}</td><td>${m.doc}</td><td${m.nodoc?' class="bad"':''}>${m.nodoc}</td></tr>`;}).join('')+`</tbody></table>`:'<div class="log-empty">Belum ada data.</div>')+
+    (months.length?`<table class="st-tbl">${head('Bulan')}<tbody>`+months.slice(0,12).map(k=>row(stMonthLabel(k),perMonth[k])).join('')+`</tbody></table>`:'<div class="log-empty">Belum ada data.</div>')+
     `<div class="st-h"><span>Per admin · ${adminList.length} admin</span><select onchange="stRender(this.value)">${opts}</select></div>`+
-    (adminList.length?`<table class="st-tbl"><thead><tr><th>Admin</th><th>Input</th><th>Dokumen</th><th>Tanpa dok</th></tr></thead><tbody>`+
-      adminList.map(a=>{const m=perAdmin[a];return `<tr><td>${logEsc(a)}${a===_logMe?' (Anda)':''}</td><td>${m.inp}</td><td>${m.doc}</td><td${m.nodoc?' class="bad"':''}>${m.nodoc}</td></tr>`;}).join('')+`</tbody></table>`:'<div class="log-empty">Belum ada data.</div>')+
-    `<div class="st-note">Input = jumlah transaksi baru. Dokumen = foto saat input + foto yang di-upload susulan. Tanpa dok = input yang saat disimpan tidak membawa foto.</div>`;
+    (adminList.length?`<table class="st-tbl">${head('Admin')}<tbody>`+adminList.map(a=>row(logEsc(a),perAdmin[a])).join('')+`</tbody></table>`:'<div class="log-empty">Belum ada data.</div>')+
+    `<div class="st-note"><b>Input</b> = transaksi yang diinput (yang masih ada). <b>Ada dok</b> = punya minimal 1 foto sekarang. <b>Tanpa dok</b> = belum ada foto sama sekali. Input = Ada dok + Tanpa dok. <b>Foto</b> = total file foto di input-input itu.</div>`;
 }
 function closeStat(){
   const o=document.getElementById('st-overlay');
