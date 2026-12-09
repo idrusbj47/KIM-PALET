@@ -5261,7 +5261,7 @@ new MutationObserver(updateScrollLock).observe(document.body,{subtree:true,child
 .st-box.ok b{color:var(--green)}.st-box.bad b{color:var(--red)}
 .st-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.04em;margin:16px 0 6px}
 .st-h select{padding:5px 8px;font-size:12px;border-radius:8px;border:1px solid var(--border2);background:var(--bg);color:var(--ink);font-family:inherit}
-.st-tbl{width:100%;min-width:0!important;table-layout:fixed;border-collapse:collapse;font-size:12.5px}.st-tbl th:not(:first-child),.st-tbl td:not(:first-child){width:15%}
+.st-tbl{width:100%;min-width:0!important;table-layout:fixed;border-collapse:collapse;font-size:12.5px}.st-tbl th:not(:first-child),.st-tbl td:not(:first-child){width:13%}
 .st-tabs{display:flex;gap:4px;background:var(--bg);border:1px solid var(--border);border-radius:999px;padding:3px;margin:14px 0 8px}.st-tabs button{flex:1;border:none;background:transparent;padding:7px 4px;border-radius:999px;font-size:12px;font-weight:600;color:var(--ink3);cursor:pointer;font-family:inherit}.st-tabs button.on{background:linear-gradient(135deg,var(--brass-mid),var(--brass));color:#fff}.st-tbl tr.st-total td{font-weight:700;background:var(--bg)}
 .st-tbl th{white-space:normal!important;font-size:10px;color:var(--ink3);text-transform:uppercase;text-align:right;padding:4px 6px;border-bottom:1px solid var(--border)}
 .st-tbl td{text-align:right;padding:7px 6px;font-size:12.5px;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums}
@@ -5300,7 +5300,7 @@ async function openStat(){
     if(!docMap||!Object.keys(docMap).length) await loadDocMap();
     const PG=1000; let all=[], off=0;
     for(;;){
-      const { data, error } = await sbClient.from('pallet_activity_log').select('*').eq('action','INPUT_TRX').order('created_at',{ascending:true}).range(off,off+PG-1);
+      const { data, error } = await sbClient.from('pallet_activity_log').select('*').in('action',['INPUT_TRX','UPLOAD_DOK']).order('created_at',{ascending:true}).range(off,off+PG-1);
       if(error) throw error;
       all=all.concat(data||[]); if(!data||data.length<PG||all.length>=20000) break; off+=PG;
     }
@@ -5323,9 +5323,9 @@ async function openStat(){
 }
 function stSet(tab,month){ if(tab!=null) _stTab=tab; if(month!=null) _stMonth=month; stRender(); }
 function stRender(){
-  const body=document.getElementById('st-body'), tally=()=>({inp:0,ada:0,nodoc:0,foto:0});
+  const body=document.getElementById('st-body'), tally=()=>({inp:0,ada:0,nodoc:0,foto:0,up:0});
   // 1) siapa yang menginput tiap transaksi (input pertama di log menang)
-  const whoOf={}; _stLog.forEach(r=>{ const k=stKey(r); if(k&&!whoOf[k]) whoOf[k]=stWho(r); });
+  const whoOf={}; _stLog.forEach(r=>{ if(r.action!=='INPUT_TRX') return; const k=stKey(r); if(k&&!whoOf[k]) whoOf[k]=stWho(r); });
   const perMonth={}, perAdmin={}, perAM={}, usedKeys=new Set();
   const ensure=(o,k)=>o[k]||(o[k]=tally());
   _stTrx.forEach(t=>{
@@ -5340,13 +5340,21 @@ function stRender(){
     const m=k.match(/-(\d{4}-\d{2})-\d{2}_/); if(!m) return;
     const n=docMap[k].length; ensure(perMonth,m[1]).foto+=n; ensure(perAM,ST_OLD+'|'+m[1]).foto+=n; ensure(perAdmin,ST_OLD+'|'+m[1]).foto+=n;
   });
+  // 3) foto yang di-upload tiap admin (foto saat input + upload susulan), per bulan surat jalan
+  _stLog.forEach(r=>{
+    let n=0, ym=null;
+    if(r.action==='UPLOAD_DOK'){ n=1; const t=String(r.target||''); if(t.startsWith('OPNAME-')) return; const m=t.match(/-(\d{4}-\d{2})-\d{2}_/); ym=m?m[1]:null; }
+    else { const d=r.detail||{}; n=typeof d.foto==='number'?d.foto:((String(d.ringkasan||'').match(/(\d+)\s*foto/)||[])[1]|0); const p=String(d.ringkasan||'').split(' · ')[0].trim(); ym=/^\d{4}-\d{2}/.test(p)?p.slice(0,7):null; }
+    if(!n) return; if(!ym){ const t=new Date(r.created_at); ym=t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0'); }
+    const ad=stWho(r); ensure(perAM,ad+'|'+ym).up+=n; ensure(perAdmin,ad+'|'+ym).up+=n;
+  });
   const months=Object.keys(perMonth).sort().reverse();
   const adminsAll=[...new Set(Object.keys(perAM).map(k=>k.split('|')[0]))];
-  const sumAdmin=(ad,mon)=>{ const t=tally(); Object.keys(perAdmin).forEach(k=>{ const [a,m]=k.split('|'); if(a!==ad||(mon&&m!==mon)) return; const x=perAdmin[k]; t.inp+=x.inp;t.ada+=x.ada;t.nodoc+=x.nodoc;t.foto+=x.foto; }); return t; };
-  const adminRows=adminsAll.map(a=>[a,sumAdmin(a,_stMonth)]).filter(x=>x[1].inp||x[1].foto).sort((x,y)=>y[1].inp-x[1].inp);
+  const sumAdmin=(ad,mon)=>{ const t=tally(); Object.keys(perAdmin).forEach(k=>{ const [a,m]=k.split('|'); if(a!==ad||(mon&&m!==mon)) return; const x=perAdmin[k]; t.inp+=x.inp;t.ada+=x.ada;t.nodoc+=x.nodoc;t.foto+=x.foto;t.up+=x.up; }); return t; };
+  const adminRows=adminsAll.map(a=>[a,sumAdmin(a,_stMonth)]).filter(x=>x[1].inp||x[1].foto||x[1].up).sort((x,y)=>y[1].inp-x[1].inp);
   const tot=tally(); (_stTab==='admin'?adminRows.map(x=>x[1]):months.map(k=>perMonth[k])).forEach(x=>{ if(_stTab!=='admin'||true){ tot.inp+=x.inp;tot.ada+=x.ada;tot.nodoc+=x.nodoc;tot.foto+=x.foto; } });
-  const head=f=>`<thead><tr><th>${f}</th><th>Input</th><th>Ada dok</th><th>Tanpa dok</th><th>Foto</th></tr></thead>`;
-  const row=(n,m,cls)=>`<tr${cls?` class="${cls}"`:''}><td>${n}</td><td>${m.inp}</td><td>${m.ada}</td><td${m.nodoc?' class="bad"':''}>${m.nodoc}</td><td>${m.foto}</td></tr>`;
+  const head=(f,u)=>`<thead><tr><th>${f}</th><th>Input</th><th>Ada dok</th><th>Tanpa dok</th><th>Foto</th>${u?'<th>Upload</th>':''}</tr></thead>`;
+  const row=(n,m,cls,u)=>`<tr${cls?` class="${cls}"`:''}><td>${n}</td><td>${m.inp}</td><td>${m.ada}</td><td${m.nodoc?' class="bad"':''}>${m.nodoc}</td><td>${m.foto}</td>${u?`<td>${m.up||0}</td>`:''}</tr>`;
   const real=a=>a===ST_OLD?a:logEsc(a)+(a===_logMe?' (Anda)':'');
   const tab=(id,lbl)=>`<button type="button" class="${_stTab===id?'on':''}" onclick="stSet('${id}')">${lbl}</button>`;
   let content='';
@@ -5355,18 +5363,18 @@ function stRender(){
   } else if(_stTab==='admin'){
     const opts='<option value="">Semua bulan</option>'+months.map(k=>`<option value="${k}"${k===_stMonth?' selected':''}>${stMonthLabel(k)}</option>`).join('');
     content=`<div class="st-h" style="margin-top:4px"><span>${adminRows.length} admin</span><select onchange="stSet(null,this.value)">${opts}</select></div>`+
-      (adminRows.length?`<table class="st-tbl">${head('Admin')}<tbody>`+adminRows.map(x=>row(real(x[0]),x[1])).join('')+`</tbody></table>`:'<div class="log-empty">Belum ada data.</div>');
+      (adminRows.length?`<table class="st-tbl">${head('Admin',1)}<tbody>`+adminRows.map(x=>row(real(x[0]),x[1],'',1)).join('')+`</tbody></table>`:'<div class="log-empty">Belum ada data.</div>');
   } else {
-    const list=adminsAll.map(a=>[a,sumAdmin(a,'')]).filter(x=>x[1].inp||x[1].foto).sort((x,y)=>y[1].inp-x[1].inp);
+    const list=adminsAll.map(a=>[a,sumAdmin(a,'')]).filter(x=>x[1].inp||x[1].foto||x[1].up).sort((x,y)=>y[1].inp-x[1].inp);
     content=list.length?list.map(([a,t])=>{
-      const ms=months.filter(m=>perAM[a+'|'+m]&&(perAM[a+'|'+m].inp||perAM[a+'|'+m].foto));
-      return `<div class="st-h" style="margin-top:12px"><span>${real(a)}</span></div><table class="st-tbl">${head('Bulan')}<tbody>`+ms.map(m=>row(stMonthLabel(m),perAM[a+'|'+m])).join('')+row('Total',t,'st-total')+`</tbody></table>`;
+      const ms=[...new Set(Object.keys(perAM).filter(k=>k.split('|')[0]===a).map(k=>k.split('|')[1]))].sort().reverse();
+      return `<div class="st-h" style="margin-top:12px"><span>${real(a)}</span></div><table class="st-tbl">${head('Bulan',1)}<tbody>`+ms.map(m=>row(stMonthLabel(m),perAM[a+'|'+m],'',1)).join('')+row('Total',t,'st-total',1)+`</tbody></table>`;
     }).join(''):'<div class="log-empty">Belum ada data.</div>';
   }
   body.innerHTML=
     `<div class="st-sum"><div class="st-box"><b>${tot.inp}</b><span>Input</span></div><div class="st-box ok"><b>${tot.ada}</b><span>Ada dok</span></div><div class="st-box bad"><b>${tot.nodoc}</b><span>Tanpa dok</span></div><div class="st-box"><b>${tot.foto}</b><span>Foto</span></div></div>`+
     `<div class="st-tabs">${tab('bulan','Per Bulan')}${tab('admin','Per Admin')}${tab('detail','Detail Admin')}</div>`+content+
-    `<div class="st-note"><b>Input</b> = transaksi yang ada (per tanggal surat jalan). <b>Ada dok</b> = punya minimal 1 foto. <b>Tanpa dok</b> = belum ada foto. Input = Ada dok + Tanpa dok. <b>Foto</b> = semua foto SJ per bulan, sama dengan angka di "Hapus Foto per Bulan". Transaksi yang tidak ada di log input masuk "${ST_OLD}".</div>`;
+    `<div class="st-note"><b>Input</b> = transaksi yang ada (per tanggal surat jalan). <b>Ada dok</b> = punya minimal 1 foto. <b>Tanpa dok</b> = belum ada foto. Input = Ada dok + Tanpa dok. <b>Foto</b> = semua foto SJ per bulan, sama dengan angka di "Hapus Foto per Bulan" (ikut admin yang menginput transaksinya). <b>Upload</b> = foto yang di-upload admin itu sendiri (saat input maupun susulan, termasuk ke transaksi admin lain; yang sudah dihapus tetap terhitung). Transaksi yang tidak ada di log input masuk "${ST_OLD}".</div>`;
 }
 function closeStat(){
   const o=document.getElementById('st-overlay');
