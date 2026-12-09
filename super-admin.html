@@ -954,6 +954,9 @@ footer.credit{text-align:center;padding:2rem 1rem 0;font-size:11px;color:var(--i
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg>
         <span class="lbl">Log</span>
       </button>
+      <button class="icon-btn icon-only" id="btn-stat" onclick="openStat()" title="Statistik input &amp; upload dokumen" aria-label="Statistik input dan upload dokumen">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+      </button>
       <button class="icon-btn" id="btn-analisa" onclick="openAnalysisModal()" title="Salin data untuk dianalisa AI">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/><path d="M19 15l.7 1.6L21.3 17.3l-1.6.7L19 19.6l-.7-1.6L16.7 17.3l1.6-.7L19 15z"/></svg>
         <span class="lbl">Analisa AI</span>
@@ -4836,7 +4839,7 @@ async function inpSave(){
     if(nPh) ch.push(`+${nPh} foto`);
     logActivity('EDIT_TRX', `${c.name} (${newCode})`, ch.length?ch.join('; '):'tanpa perubahan data', {id:rec.id});
   } else {
-    logActivity('INPUT_TRX', `${c.name} (${c.code})`, `${tglStr} · ${pol} · IN ${qin} · OUT ${qout}${nPh?` · ${nPh} foto`:''}`);
+    logActivity('INPUT_TRX', `${c.name} (${c.code})`, `${tglStr} · ${pol} · IN ${qin} · OUT ${qout}${nPh?` · ${nPh} foto`:''}`,{foto:nPh||0});
   }
   // OPNAME: tulis juga ke pallet_opname (QTY = saldo setelah baris OPNAME, jadi data dimuat ulang dulu)
   if(inpIsOpn(pol) || (rec && inpIsOpn(rec.no_mobil))){
@@ -5226,7 +5229,7 @@ function logRender(){
 /* ---- Kunci scroll halaman belakang saat ada jendela/form terbuka ---- */
 let _scrollLocked=false,_lockY=0;
 function updateScrollLock(){
-  const lock=!!document.querySelector('#inp-overlay.on,#cust-overlay.on,#prof-overlay.on,#pw-overlay.on,#log-overlay.on,#opnh-overlay.on,.doc-modal-overlay,#analysis-modal[style*="flex"],#install-modal[style*="flex"]');
+  const lock=!!document.querySelector('#inp-overlay.on,#cust-overlay.on,#prof-overlay.on,#pw-overlay.on,#log-overlay.on,#st-overlay.on,#opnh-overlay.on,.doc-modal-overlay,#analysis-modal[style*="flex"],#install-modal[style*="flex"]');
   if(lock===_scrollLocked) return;
   _scrollLocked=lock;
   const b=document.body, h=document.documentElement;
@@ -5243,6 +5246,89 @@ function updateScrollLock(){
 new MutationObserver(updateScrollLock).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style']});
 </script>
 
+<style>
+#st-overlay{position:fixed;inset:0;z-index:8200;background:rgba(10,8,20,.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center;padding:16px}
+#st-overlay.on{display:flex;animation:ovIn .22s ease both}
+#st-overlay.closing{animation:ovOut .24s ease both!important}
+#st-overlay.on .st-card{animation:cardIn .26s cubic-bezier(.2,.9,.3,1) both}
+#st-overlay.closing .st-card{animation:cardOut .24s ease both!important}
+.st-card{position:relative;background:var(--surface);color:var(--ink);width:100%;max-width:520px;max-height:min(80vh,640px);border-radius:18px;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.35);overflow:hidden}
+.st-body{overflow:auto;padding:12px 18px 16px;overscroll-behavior:contain}
+.st-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.st-box{border:1px solid var(--border);background:var(--bg);border-radius:12px;padding:9px 6px;text-align:center}
+.st-box b{display:block;font-size:20px;font-family:'Fraunces',serif;line-height:1.1}
+.st-box span{font-size:10.5px;color:var(--ink3);font-weight:700;text-transform:uppercase;letter-spacing:.03em}
+.st-box.ok b{color:var(--green)}.st-box.bad b{color:var(--red)}
+.st-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.04em;margin:16px 0 6px}
+.st-h select{padding:5px 8px;font-size:12px;border-radius:8px;border:1px solid var(--border2);background:var(--bg);color:var(--ink);font-family:inherit}
+.st-tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.st-tbl th{font-size:10.5px;color:var(--ink3);text-transform:uppercase;text-align:right;padding:4px 6px;border-bottom:1px solid var(--border)}
+.st-tbl td{text-align:right;padding:7px 6px;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums}
+.st-tbl th:first-child,.st-tbl td:first-child{text-align:left;word-break:break-all}
+.st-tbl td.bad{color:var(--red);font-weight:700}
+.st-note{font-size:11px;color:var(--ink3);margin-top:10px;line-height:1.45}
+</style>
+<div id="st-overlay" onclick="if(event.target===this)closeStat()">
+  <div class="st-card" role="dialog" aria-label="Statistik input dan dokumen">
+    <button type="button" class="inp-x" onclick="closeStat()" aria-label="Tutup">&times;</button>
+    <div class="log-head"><h3>📊 Statistik Input</h3><div class="inp-sub" id="st-sub" style="margin:0"></div></div>
+    <div class="st-body" id="st-body"></div>
+  </div>
+</div>
+<script>
+let _stTok=0, _stRows=[];
+function stFoto(r){ const d=r.detail||{}; if(r.action==='UPLOAD_DOK') return 1; if(typeof d.foto==='number') return d.foto; const m=String(d.ringkasan||'').match(/(\d+)\s*foto/); return m?+m[1]:0; }
+function stMonthKey(r){ const t=new Date(r.created_at); return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0'); }
+function stMonthLabel(k){ const [y,m]=k.split('-'); return new Date(+y,+m-1,1).toLocaleDateString('id-ID',{month:'short',year:'numeric'}); }
+async function openStat(){
+  const o=document.getElementById('st-overlay'); _stTok++; o.classList.remove('closing'); o.classList.add('on');
+  document.getElementById('st-body').innerHTML='<div class="log-empty">Memuat…</div>';
+  document.getElementById('st-sub').textContent='Dihitung dari log aktivitas semua admin';
+  try{
+    let all=[], off=0; const PG=1000;
+    for(;;){
+      const { data, error } = await sbClient.from('pallet_activity_log').select('action,user_email,created_at,detail').in('action',['INPUT_TRX','UPLOAD_DOK']).order('created_at',{ascending:false}).range(off,off+PG-1);
+      if(error) throw error;
+      all=all.concat(data||[]); if(!data||data.length<PG||all.length>=20000) break; off+=PG;
+    }
+    _stRows=all; stRender('');
+  }catch(e){
+    document.getElementById('st-body').innerHTML='<div class="log-empty">Gagal memuat statistik: '+logEsc(e.message||e)+'<br><br>Pastikan 07_activity_log.sql sudah dijalankan di Supabase.</div>';
+  }
+}
+function stRender(selMonth){
+  const body=document.getElementById('st-body'), rows=_stRows;
+  const tally=()=>({inp:0,doc:0,nodoc:0});
+  const tot=tally(), perMonth={}, perAdmin={};
+  rows.forEach(r=>{
+    const mk=stMonthKey(r), ad=r.user_email||'(tanpa email)', f=stFoto(r);
+    const pm=perMonth[mk]||(perMonth[mk]=tally());
+    const inMonth=!selMonth||selMonth===mk;
+    const pa=perAdmin[ad]||(perAdmin[ad]=tally());
+    if(r.action==='INPUT_TRX'){ pm.inp++; pm.doc+=f; if(!f) pm.nodoc++; if(inMonth){ pa.inp++; pa.doc+=f; if(!f) pa.nodoc++; } }
+    else { pm.doc+=f; if(inMonth) pa.doc+=f; }
+  });
+  Object.keys(perMonth).forEach(k=>{ if(!selMonth||selMonth===k){ const m=perMonth[k]; tot.inp+=m.inp; tot.doc+=m.doc; tot.nodoc+=m.nodoc; } });
+  const months=Object.keys(perMonth).sort().reverse();
+  const adminList=Object.keys(perAdmin).filter(a=>perAdmin[a].inp||perAdmin[a].doc).sort((a,b)=>(perAdmin[b].inp+perAdmin[b].doc)-(perAdmin[a].inp+perAdmin[a].doc));
+  const opts='<option value="">Semua bulan</option>'+months.map(k=>`<option value="${k}"${k===selMonth?' selected':''}>${stMonthLabel(k)}</option>`).join('');
+  body.innerHTML=
+    `<div class="st-sum"><div class="st-box"><b>${tot.inp}</b><span>Inputan</span></div><div class="st-box ok"><b>${tot.doc}</b><span>Dokumen</span></div><div class="st-box bad"><b>${tot.nodoc}</b><span>Tanpa dok</span></div></div>`+
+    `<div class="st-h"><span>Per bulan</span></div>`+
+    (months.length?`<table class="st-tbl"><thead><tr><th>Bulan</th><th>Input</th><th>Dokumen</th><th>Tanpa dok</th></tr></thead><tbody>`+
+      months.slice(0,12).map(k=>{const m=perMonth[k];return `<tr><td>${stMonthLabel(k)}</td><td>${m.inp}</td><td>${m.doc}</td><td${m.nodoc?' class="bad"':''}>${m.nodoc}</td></tr>`;}).join('')+`</tbody></table>`:'<div class="log-empty">Belum ada data.</div>')+
+    `<div class="st-h"><span>Per admin · ${adminList.length} admin</span><select onchange="stRender(this.value)">${opts}</select></div>`+
+    (adminList.length?`<table class="st-tbl"><thead><tr><th>Admin</th><th>Input</th><th>Dokumen</th><th>Tanpa dok</th></tr></thead><tbody>`+
+      adminList.map(a=>{const m=perAdmin[a];return `<tr><td>${logEsc(a)}${a===_logMe?' (Anda)':''}</td><td>${m.inp}</td><td>${m.doc}</td><td${m.nodoc?' class="bad"':''}>${m.nodoc}</td></tr>`;}).join('')+`</tbody></table>`:'<div class="log-empty">Belum ada data.</div>')+
+    `<div class="st-note">Input = jumlah transaksi baru. Dokumen = foto saat input + foto yang di-upload susulan. Tanpa dok = input yang saat disimpan tidak membawa foto.</div>`;
+}
+function closeStat(){
+  const o=document.getElementById('st-overlay');
+  if(!o.classList.contains('on')||o.classList.contains('closing')) return;
+  const tok=++_stTok; o.classList.add('closing');
+  setTimeout(()=>{ if(tok===_stTok) o.classList.remove('on','closing'); },240);
+}
+</script>
 <!-- ===== RIWAYAT OPNAME (daftar semua opname + foto/dokumennya) ===== -->
 <style>
 #opnh-overlay{position:fixed;inset:0;z-index:3500;background:rgba(10,8,20,.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center;padding:16px}
